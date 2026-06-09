@@ -93,6 +93,26 @@ def test_duplicate_route_is_attempted_only_once(monkeypatch):
     assert calls == [("u1", "m1"), ("u2", "m2")], f"duplicate route re-attempted: {calls}"
 
 
+def test_terminal_stream_error_emits_done(monkeypatch):
+    async def fake_stream(url, model, messages, **kw):
+        yield 'event: error\ndata: {"status": 504, "text": "Model endpoint timed out: qwen3 at http://x"}\n\n'
+
+    monkeypatch.setattr(llm_core, "stream_llm", fake_stream)
+
+    async def run():
+        out = []
+        async for c in llm_core.stream_llm_with_fallback(
+            [("u1", "m1", {})], [{"role": "user", "content": "hi"}]
+        ):
+            out.append(c)
+        return out
+
+    chunks = asyncio.run(run())
+
+    assert chunks[0].startswith("event: error")
+    assert chunks[-1] == "data: [DONE]\n\n"
+
+
 def test_summarize_stream_error():
     assert "400" in llm_core._summarize_stream_error('event: error\ndata: {"status": 400, "text": "nope"}\n\n')
     assert llm_core._summarize_stream_error(None) == "primary model failed"

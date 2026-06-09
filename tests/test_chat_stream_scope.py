@@ -17,3 +17,11 @@ def test_stream_render_helpers_are_visible_to_catch_block():
     assert "_cancelThinkingTimer = () => {" in try_body
     assert "_removeThinkingSpinner = () => {" in try_body
     assert "function _renderStream()" not in try_body
+
+
+def test_stream_error_parser_uses_string_error_and_marks_done():
+    source = Path("static/js/chat.js").read_text(encoding="utf-8")
+
+    assert "typeof json.error === 'string' ? json.error : json.error?.message" in source
+    assert "_streamSawDone = true;" in source
+    assert "accumulated += visibleError;" in source

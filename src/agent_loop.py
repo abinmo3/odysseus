@@ -1104,20 +1104,64 @@ def _build_base_prompt(
 
 
 
+def _preview_tool_args(arguments, limit: int = 240) -> str:
+    if isinstance(arguments, str):
+        text = arguments
+    else:
+        try:
+            text = json.dumps(arguments, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            text = str(arguments)
+    text = text.replace("\n", "\\n")
+    return text[:limit] + ("..." if len(text) > limit else "")
+
+
+def _native_tool_call_parse_error(name: str, arguments) -> Optional[str]:
+    """Return a user-facing parse error for malformed native tool arguments."""
+    if not arguments or (isinstance(arguments, str) and not arguments.strip()):
+        return None
+    if not isinstance(arguments, str):
+        return None
+    try:
+        json.loads(arguments)
+    except json.JSONDecodeError as exc:
+        tool_name = name or "<missing>"
+        return (
+            f"Malformed tool call JSON for `{tool_name}`: {exc.msg} "
+            f"at character {exc.pos}. Raw arguments: {_preview_tool_args(arguments)}"
+        )
+    return None
+
+
 def _resolve_tool_blocks(round_response: str, native_tool_calls: list, round_num: int):
-    """Choose native function calls or fenced code block parsing. Returns (tool_blocks, used_native)."""
+    """Choose native function calls or fenced code block parsing.
+
+    Returns (tool_blocks, used_native, conversion_errors).
+    """
     used_native = False
+    conversion_errors = []
     if native_tool_calls:
         tool_blocks = []
         for tc in native_tool_calls:
             tc_name = tc.get("name", "")
             tc_args = tc.get("arguments", "{}")
+            parse_error = _native_tool_call_parse_error(tc_name, tc_args)
+            if parse_error:
+                conversion_errors.append(parse_error)
+                logger.warning("  -> malformed native call: %s", parse_error)
+                continue
             block = function_call_to_tool_block(tc_name, tc_args)
             if block:
                 tool_blocks.append(block)
                 logger.info(f"  -> converted: {tc_name} -> {block.tool_type}")
             else:
-                logger.warning(f"  -> FAILED to convert native call: {tc_name} args={tc_args[:200]}")
+                err = (
+                    f"Unsupported tool call from model: `{tc_name or '<missing>'}` "
+                    f"with arguments {_preview_tool_args(tc_args)}. The call did not "
+                    "match an enabled Odysseus tool schema."
+                )
+                conversion_errors.append(err)
+                logger.warning("  -> FAILED to convert native call: %s", err)
         if tool_blocks:
             used_native = True
     if not used_native:
@@ -1130,7 +1174,7 @@ def _resolve_tool_blocks(round_response: str, native_tool_calls: list, round_num
                 f"{len(native_tool_calls)} native calls, "
                 f"{len(tool_blocks)} tool blocks. Preview: {resp_preview}")
 
-    return tool_blocks, used_native
+    return tool_blocks, used_native, conversion_errors
 
 
 def _append_tool_results(
@@ -1363,6 +1407,9 @@ def _empty_response_fallback(
     full_response: str,
     round_reasoning: str,
     tool_events: list,
+    tool_call_errors: Optional[list] = None,
+    tools_offered: bool = False,
+    model: str = "",
 ) -> tuple:
     """Return (final_response, sse_chunk_or_none) for the end-of-loop empty-response guard.
 
@@ -1375,8 +1422,35 @@ def _empty_response_fallback(
         (final_response: str, chunk: str | None)
             chunk is the SSE string to yield, or None if nothing should be emitted.
     """
-    if full_response.strip() or tool_events:
+    if full_response.strip():
         return full_response, None
+    if tool_call_errors:
+        msg = "Tool call error:\n" + "\n".join(f"- {err}" for err in tool_call_errors[:5])
+        return msg, f'data: {json.dumps({"delta": msg})}\n\n'
+    if tool_events:
+        last = tool_events[-1] or {}
+        tool = str(last.get("tool") or "tool")
+        output = str(last.get("output") or "").strip()
+        exit_code = last.get("exit_code")
+        if exit_code not in (0, None):
+            msg = f"Tool `{tool}` failed"
+            if output:
+                msg += f":\n{output}"
+            else:
+                msg += "."
+            return msg, f'data: {json.dumps({"delta": msg})}\n\n'
+        if output:
+            return output, f'data: {json.dumps({"delta": output})}\n\n'
+        msg = f"Tool `{tool}` completed but returned no visible output."
+        return msg, f'data: {json.dumps({"delta": msg})}\n\n'
+    if tools_offered:
+        suffix = f" for `{model}`" if model else ""
+        msg = (
+            "The model returned no visible text and did not emit a valid tool call "
+            f"even though Odysseus sent tool definitions{suffix}. This model or "
+            "endpoint may not support the required tool-call format for this request."
+        )
+        return msg, f'data: {json.dumps({"delta": msg})}\n\n'
     if round_reasoning.strip():
         return round_reasoning, None
     _error_msg = "The model returned an empty response. Please try again or switch to a different model."
@@ -1649,6 +1723,8 @@ async def stream_agent_loop(
     first_token_received = False
     tool_events = []   # Persist tool executions for history reload
     round_texts = []   # Cleaned text per round for history reload
+    tool_call_errors = []
+    tools_offered = False
     # Completion-verifier state (mechanism 3a). _effectful_used flips on when
     # a tool that produces a checkable artifact runs; the verifier only fires
     # on such turns and at most _VERIFIER_MAX_ROUNDS times.
@@ -1759,6 +1835,8 @@ async def stream_agent_loop(
         agent_stream_timeout = int(get_setting("agent_stream_timeout_seconds", 300) or 300)
 
         _tool_names_sent = [t.get("function", {}).get("name") for t in (all_tool_schemas or []) if t.get("function")]
+        if _tool_names_sent:
+            tools_offered = True
         logger.info(f"[agent-debug] round={round_num} model={model} _is_api_model={_is_api_model} tools_sent={len(_tool_names_sent)} tool_names={_tool_names_sent[:15]} relevant_tools={sorted(_relevant_tools)[:15] if _relevant_tools else 'ALL'}")
 
         # Primary target + any configured fallback models. stream_llm_with_fallback
@@ -1920,7 +1998,11 @@ async def stream_agent_loop(
                 yield chunk
             # Intercept [DONE] — don't forward until all rounds finish
 
-        tool_blocks, used_native = _resolve_tool_blocks(round_response, native_tool_calls, round_num)
+        tool_blocks, used_native, round_tool_call_errors = _resolve_tool_blocks(
+            round_response, native_tool_calls, round_num
+        )
+        if round_tool_call_errors:
+            tool_call_errors.extend(round_tool_call_errors)
 
         # Force-answer round: we told the model to STOP calling tools and
         # answer. If it ignored that and emitted a (possibly DSML) tool
@@ -2230,7 +2312,12 @@ async def stream_agent_loop(
                 yield (
                     f'data: {json.dumps({"type": "tool_progress", "tool": block.tool_type, "round": round_num, **evt})}\n\n'
                 )
-            desc, result = await _tool_task
+            try:
+                desc, result = await _tool_task
+            except Exception as exc:
+                desc = block.tool_type
+                result = {"error": f"{block.tool_type}: {exc}", "exit_code": 1}
+                logger.exception("Tool execution raised for %s", block.tool_type)
 
             # Extract structured web sources from web_search tool output.
             # web_search returns {"output": ..., "exit_code": 0}; check "output"
@@ -2431,12 +2518,23 @@ async def stream_agent_loop(
         logger.info("[agent] round cap (%d) reached mid-task — emitting rounds_exhausted", max_rounds)
         yield f'data: {json.dumps({"type": "rounds_exhausted", "rounds": max_rounds})}\n\n'
 
-    # If the response is completely empty and no tools were executed,
-    # yield a fallback message so the user is not left hanging.
+    # If the response is completely empty, yield a visible fallback so the
+    # user is not left with a blank assistant bubble.
+    _before_fallback = full_response
     full_response, _fallback_chunk = _empty_response_fallback(
-        full_response, round_reasoning, tool_events
+        full_response,
+        round_reasoning,
+        tool_events,
+        tool_call_errors=tool_call_errors,
+        tools_offered=tools_offered,
+        model=model,
     )
     if _fallback_chunk:
+        if not _before_fallback.strip():
+            if round_texts and not round_texts[-1].strip():
+                round_texts[-1] = full_response
+            else:
+                round_texts.append(full_response)
         yield _fallback_chunk
 
     # --- Final metrics ---

@@ -1381,10 +1381,17 @@ import createResearchSynapse from './researchSynapse.js';
               // Handle SSE error events (e.g. HTTP 404 from provider)
               if (_nextIsError || json.status >= 400) {
                 _nextIsError = false;
-                const errMsg = json.text || json.error?.message || `Error ${json.status || 'unknown'}`;
+                const errMsg = json.text
+                  || (typeof json.error === 'string' ? json.error : json.error?.message)
+                  || `Error ${json.status || 'unknown'}`;
                 console.error('Stream error:', errMsg);
                 if (spinner && spinner.element) spinner.destroy();
-                typewriterInto(roundHolder.querySelector('.body'), errMsg);
+                const visibleError = accumulated ? `\n\n[${errMsg}]` : errMsg;
+                accumulated += visibleError;
+                roundText += visibleError;
+                currentAccumulated = accumulated;
+                _streamSawDone = true;
+                typewriterInto(roundHolder.querySelector('.body'), visibleError);
                 break;
               }
               if (json.delta || json.type === 'tool_start' || json.type === 'tool_output' || json.type === 'tool_progress' || json.type === 'agent_step' || json.type === 'doc_stream_open' || json.type === 'doc_stream_delta' || json.type === 'research_progress') {

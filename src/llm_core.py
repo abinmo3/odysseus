@@ -409,6 +409,38 @@ def _format_upstream_error(status: int, body: bytes | str, url: str) -> str:
         return f"{provider} is having an outage (HTTP {status})." + (f" {detail}" if detail else "")
     return f"{provider} returned HTTP {status}" + (f": {detail}" if detail else "")
 
+
+def _stream_error_event(
+    status: int,
+    message: str,
+    target_url: str,
+    model: str,
+    *,
+    raw: str = "",
+) -> str:
+    """Build an SSE error with enough endpoint context to render visibly."""
+    payload = {
+        "status": status,
+        "error": message,
+        "text": message,
+        "endpoint": target_url,
+        "model": model,
+    }
+    if raw:
+        payload["raw"] = raw[:500]
+    return f"event: error\ndata: {json.dumps(payload)}\n\n"
+
+
+def _read_timeout_message(target_url: str, model: str, timeout: int | float) -> str:
+    return (
+        f"Model endpoint timed out: `{model}` at `{target_url}` did not send "
+        f"stream data within {float(timeout):.0f}s."
+    )
+
+
+def _network_error_message(kind: str, target_url: str, model: str) -> str:
+    return f"Model endpoint failed: `{model}` at `{target_url}` ({kind})."
+
 # Models that require max_completion_tokens instead of max_tokens
 _MAX_COMPLETION_TOKENS_MODELS = {"o1", "o3", "o4", "gpt-4.5", "gpt-5"}
 
@@ -1210,7 +1242,12 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
     stream_timeout = httpx.Timeout(connect=3.0, read=float(timeout), write=30.0, pool=5.0)
 
     if _is_host_dead(target_url):
-        yield f'event: error\ndata: {json.dumps({"error": f"Upstream {_host_key(target_url)} unreachable (cooldown active)", "status": 503})}\n\n'
+        yield _stream_error_event(
+            503,
+            f"Model endpoint unavailable: `{model}` at `{target_url}` is in cooldown after recent failures.",
+            target_url,
+            model,
+        )
         return
     note_model_activity(target_url, model)
 
@@ -1224,7 +1261,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                 if r.status_code != 200:
                     raw = (await r.aread()).decode(errors="replace")
                     friendly = _format_upstream_error(r.status_code, raw, target_url)
-                    yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
+                    yield _stream_error_event(r.status_code, friendly, target_url, model, raw=raw)
                     return
                 async for line in r.aiter_lines():
                     if not line:
@@ -1260,14 +1297,19 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             _cooled = _mark_host_dead(target_url)
             _tail = f" — host cooled for {DEAD_HOST_COOLDOWN:.0f}s" if _cooled else " — transient, will retry"
             logger.warning(f"Ollama stream connect to {target_url} failed: {e}{_tail}")
-            yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503})}\n\n'
+            yield _stream_error_event(
+                503,
+                f"Cannot reach model endpoint: `{model}` at `{target_url}` ({e}).",
+                target_url,
+                model,
+            )
         except httpx.ReadTimeout:
-            yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
+            yield _stream_error_event(504, _read_timeout_message(target_url, model, timeout), target_url, model)
         except httpx.NetworkError:
-            yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502})}\n\n'
+            yield _stream_error_event(502, _network_error_message("network error", target_url, model), target_url, model)
         except Exception as e:
             logger.error(f"Ollama stream error: {e}")
-            yield f'event: error\ndata: {json.dumps({"error": str(e), "status": 502})}\n\n'
+            yield _stream_error_event(502, _network_error_message(str(e), target_url, model), target_url, model)
         return
 
     # ── Anthropic streaming ──
@@ -1285,7 +1327,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                 if r.status_code != 200:
                     raw = (await r.aread()).decode(errors="replace")
                     friendly = _format_upstream_error(r.status_code, raw, target_url)
-                    yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
+                    yield _stream_error_event(r.status_code, friendly, target_url, model, raw=raw)
                     return
                 async for line in r.aiter_lines():
                     # SSE allows "data:value" with no space after the colon
@@ -1358,7 +1400,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                             return
                         elif evt == "error":
                             err_msg = j.get("error", {}).get("message", "Unknown error")
-                            yield f'event: error\ndata: {json.dumps({"error": err_msg, "status": 400})}\n\n'
+                            yield _stream_error_event(400, err_msg, target_url, model)
                             return
                     except json.JSONDecodeError:
                         continue
@@ -1367,14 +1409,19 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             _cooled = _mark_host_dead(target_url)
             _tail = f" — host cooled for {DEAD_HOST_COOLDOWN:.0f}s" if _cooled else " — transient, will retry"
             logger.warning(f"Anthropic stream connect to {target_url} failed: {e}{_tail}")
-            yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503})}\n\n'
+            yield _stream_error_event(
+                503,
+                f"Cannot reach model endpoint: `{model}` at `{target_url}` ({e}).",
+                target_url,
+                model,
+            )
         except httpx.ReadTimeout:
-            yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
+            yield _stream_error_event(504, _read_timeout_message(target_url, model, timeout), target_url, model)
         except httpx.NetworkError:
-            yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502})}\n\n'
+            yield _stream_error_event(502, _network_error_message("network error", target_url, model), target_url, model)
         except Exception as e:
             logger.error(f"Anthropic stream error: {e}")
-            yield f'event: error\ndata: {json.dumps({"error": str(e), "status": 502})}\n\n'
+            yield _stream_error_event(502, _network_error_message(str(e), target_url, model), target_url, model)
         return
 
     # ── OpenAI-compatible streaming ──
@@ -1402,7 +1449,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             if r.status_code != 200:
                 raw = (await r.aread()).decode(errors="replace")
                 friendly = _format_upstream_error(r.status_code, raw, target_url)
-                yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
+                yield _stream_error_event(r.status_code, friendly, target_url, model, raw=raw)
                 return
 
             async for line in r.aiter_lines():
@@ -1581,14 +1628,19 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
         _cooled = _mark_host_dead(target_url)
         _tail = f" — host cooled for {DEAD_HOST_COOLDOWN:.0f}s" if _cooled else " — transient, will retry"
         logger.warning(f"Stream connect to {target_url} failed: {e}{_tail}")
-        yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503})}\n\n'
+        yield _stream_error_event(
+            503,
+            f"Cannot reach model endpoint: `{model}` at `{target_url}` ({e}).",
+            target_url,
+            model,
+        )
     except httpx.ReadTimeout:
-        yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
+        yield _stream_error_event(504, _read_timeout_message(target_url, model, timeout), target_url, model)
     except httpx.NetworkError:
-        yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502})}\n\n'
+        yield _stream_error_event(502, _network_error_message("network error", target_url, model), target_url, model)
     except Exception as e:
         logger.error(f"Stream error: {e}")
-        yield f'event: error\ndata: {json.dumps({"error": str(e), "status": 502})}\n\n'
+        yield _stream_error_event(502, _network_error_message(str(e), target_url, model), target_url, model)
 
 
 def _summarize_stream_error(err_chunk: Optional[str]) -> str:
@@ -1624,7 +1676,8 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
     """
     cands = _dedupe_candidates(candidates)
     if not cands:
-        yield f'event: error\ndata: {json.dumps({"error": "No model endpoint configured", "status": 503})}\n\n'
+        yield _stream_error_event(503, "No model endpoint configured.", "", "")
+        yield "data: [DONE]\n\n"
         return
 
     primary_model = cands[0][1]
@@ -1633,6 +1686,7 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
         is_last = (i == len(cands) - 1)
         emitted = False
         retried = False
+        terminal_error = False
         async for chunk in stream_llm(url, model, messages, headers=headers, **kwargs):
             if chunk.startswith("event: error"):
                 if not emitted and not is_last:
@@ -1645,6 +1699,7 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
                     else:
                         logger.warning(f"[fallback] candidate {model} failed; trying next")
                     break
+                terminal_error = True
                 yield chunk
                 continue
             # Any data chunk other than the terminal [DONE] means real output.
@@ -1665,7 +1720,10 @@ async def stream_llm_with_fallback(candidates, messages, **kwargs):
                 emitted = True
             yield chunk
         if not retried:
+            if terminal_error:
+                yield "data: [DONE]\n\n"
             return  # candidate finished (success, or terminal error already sent)
     # Every candidate failed pre-content — surface the last error.
     if last_error:
         yield last_error
+        yield "data: [DONE]\n\n"
