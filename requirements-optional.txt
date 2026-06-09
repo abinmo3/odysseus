@@ -17,6 +17,11 @@ faster-whisper
 # Alternatives: SearXNG, Brave, Tavily, Serper, Google PSE.
 duckduckgo-search
 
+# Minimal local app operator browser runtime. After installing this package,
+# install the browser binary once with:
+#   python -m playwright install chromium
+playwright
+
 # PDF form-filling feature (fillable AcroForm detection, field extraction,
 # value/annotation/signature stamping, page rendering for the form overlay).
 # NOTE: PyMuPDF is AGPL-3.0. Installing it brings AGPL obligations for a

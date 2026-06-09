@@ -344,6 +344,16 @@ If the user asks for a reminder/alarm before the event, pass `reminder_minutes` 
     "cancel_download": "- ```cancel_download``` — Cancel an in-progress download. Args (JSON): {\"session_id\": \"<from list_downloads>\"}. Use for 'cancel the download' / 'kill the download'.",
     "search_hf_models": "- ```search_hf_models``` — Search HuggingFace for models. Args (JSON): {\"query\": \"qwen 8b\", \"limit\": 10?}. Use for 'find a model for X' / 'search huggingface' / 'what models are there for Y'.",
     "list_cached_models": "- ```list_cached_models``` — List models already on disk. Args (JSON, all optional): {\"host\": \"ajax or user@gpu-box\"?, \"model_dir\": \"/data/models,/extra\"?}. Friendly Cookbook server names work. Use for 'what models do I have' / 'show cached models' / 'is X downloaded'.",
+    "open_app": """\
+```open_app
+{"url": "http://127.0.0.1:7000"}
+```
+Open a LOCAL web app in a headless browser and return a read-only screen summary. URL is optional and defaults to http://127.0.0.1:7000. Only http://127.0.0.1 and http://localhost are allowed; external URLs are blocked. This tool cannot click, type, upload files, or write data.""",
+    "inspect_screen": """\
+```inspect_screen
+{}
+```
+Inspect the currently open local app page. Returns current URL, page title, visible text summary, and visible buttons/links/inputs. Read-only only: no click, fill, upload, download, desktop automation, or data writes.""",
     "app_api": """\
 ```app_api
 {"action": "call", "method": "GET", "path": "/api/cookbook/gpus"}
@@ -482,7 +492,7 @@ _ADMIN_SCHEMA_NAMES = frozenset([
     "manage_session", "manage_skills", "manage_tasks",
     "manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens",
     "create_session", "list_sessions", "send_to_session", "pipeline",
-    "ask_teacher", "list_models", "search_chats",
+    "ask_teacher", "list_models", "search_chats", "open_app", "inspect_screen",
 ])
 _TOOL_SELECTION_TIMEOUT_SECONDS = 1.5
 
@@ -534,6 +544,7 @@ _ADMIN_KEYWORDS = [
     "task", "tasks", "schedule", "cron", "setting", "settings", "preference",
     "configure", "config", "setup", "manage", "admin", "pipeline", "second opinion",
     "list models", "switch model", "change model", "theme", "create theme",
+    "open app", "inspect screen", "local app", "localhost", "127.0.0.1", "browser",
     # Documents — "show/list/read my docs", "open my notes file", etc.
     # Without these, manage_documents never reaches the prompt and the
     # agent flails (curl, bash) instead of using the right tool.
@@ -994,6 +1005,7 @@ _ADMIN_TOOLS = {
     "manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens",
     "manage_documents", "manage_settings", "create_session", "list_sessions",
     "send_to_session", "pipeline", "ask_teacher", "list_models",
+    "open_app", "inspect_screen",
 }
 
 def _build_base_prompt(

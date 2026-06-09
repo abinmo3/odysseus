@@ -32,6 +32,8 @@ NON_ADMIN_BLOCKED_TOOLS = {
     "manage_settings",
     "api_call",
     "app_api",
+    "open_app",
+    "inspect_screen",
     "send_email",
     "reply_to_email",
     "list_emails",

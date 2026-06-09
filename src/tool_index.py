@@ -137,6 +137,8 @@ BUILTIN_TOOL_DESCRIPTIONS: Dict[str, str] = {
     "app_api": "Generic loopback to ANY Odysseus internal endpoint. Use this when the user wants something the UI can do but there's no named tool for it. Covers calendar, gallery, library/documents, memory, notes, tasks, settings, research, compare, cookbook GPUs/state — every UI button hits some /api/* endpoint and you can hit it too. action='endpoints' with filter=<keyword> lists available endpoints. action='call' takes method+path+body. Hits same routes the UI uses — auth flows free. NOTE: themes are NOT an API endpoint — use the ui_control tool (create_theme / set_theme), not app_api. SESSIONS/CHATS: do NOT use app_api for these — GET /api/sessions returns EMPTY for tool calls (it's owner-filtered and tool calls authenticate as a different identity). EMAIL ACCOUNTS: do NOT use /api/email/accounts via app_api; use list_email_accounts, list_emails, and read_email instead. To list/rename/archive/delete/fork chats use the list_sessions and manage_session tools instead.",
     "edit_image": "Edit an image in the gallery: upscale (increase resolution), remove background (rembg), inpaint (fill selected area), or harmonize (blend edits). Specify image ID and action.",
     "trigger_research": "Start a deep research job on any topic — appears in the Deep Research sidebar, streams progress, produces a detailed report. Use for 'research X', 'look into Y', 'do deep research on Z', 'investigate'. NOT a scheduled task — it runs now and surfaces in the sidebar.",
+    "open_app": "Open a localhost-only web app in a headless browser. Defaults to http://127.0.0.1:7000. Only http://127.0.0.1 and http://localhost URLs are allowed. Read-only; no click, typing, upload, file write, database write, or desktop automation.",
+    "inspect_screen": "Inspect the currently open local app page. Returns current URL, title, visible text summary, and visible buttons, links, and inputs. Read-only local browser inspection; no interaction or data writes.",
 }
 
 
@@ -398,6 +400,11 @@ class ToolIndex:
                    "make it light", "make the ui", "switch theme", "change theme",
                    "dark mode", "light mode", "toggle"}):
             {"ui_control"},
+        # Minimal local app operator: read-only localhost browser inspection.
+        frozenset({"open app", "open the app", "inspect screen", "inspect the screen",
+                   "local app", "localhost", "127.0.0.1", "what is on screen",
+                   "look at the app", "look at the screen"}):
+            {"open_app", "inspect_screen"},
         # Cookbook / model serving intent — user says "kill cookbook",
         # "stop the model", "what's running", etc.
         frozenset({"cookbook", "kill cookbook", "stop cookbook",

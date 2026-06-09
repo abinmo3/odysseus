@@ -2733,6 +2733,71 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
 )
 
 
+def _parse_local_app_operator_args(content: str) -> Dict[str, Any]:
+    raw = (content or "").strip()
+    if not raw:
+        return {}
+    if raw.startswith("http://"):
+        return {"url": raw}
+    return _parse_tool_args(raw)
+
+
+def _format_local_app_operator_output(result: Dict[str, Any]) -> str:
+    lines = [
+        f"URL: {result.get('url') or ''}",
+        f"Title: {result.get('title') or ''}",
+    ]
+    text = (result.get("visible_text_summary") or "").strip()
+    if text:
+        lines.extend(["", "Visible text:", text])
+    controls = result.get("visible_controls") or []
+    if controls:
+        lines.extend(["", "Visible controls:"])
+        for control in controls[:10]:
+            role = control.get("role") or "control"
+            label = control.get("label") or "(no label)"
+            extra = ""
+            if control.get("type"):
+                extra = f" type={control['type']}"
+            lines.append(f"- {role}{extra}: {label}")
+    return "\n".join(lines)
+
+
+async def do_open_app(content: str, owner: Optional[str] = None) -> Dict:
+    """Open a localhost-only app page in the minimal browser operator."""
+    try:
+        args = _parse_local_app_operator_args(content)
+    except ValueError:
+        return {"error": "Invalid JSON arguments", "exit_code": 1}
+    try:
+        from src.local_app_operator import open_app
+
+        result = await open_app(
+            args.get("url"),
+            max_text_chars=args.get("max_text_chars"),
+        )
+        result["output"] = _format_local_app_operator_output(result)
+        return result
+    except Exception as e:
+        return {"error": str(e), "exit_code": 1}
+
+
+async def do_inspect_screen(content: str, owner: Optional[str] = None) -> Dict:
+    """Inspect the current localhost-only browser page without interacting."""
+    try:
+        args = _parse_tool_args(content) if (content or "").strip() else {}
+    except ValueError:
+        return {"error": "Invalid JSON arguments", "exit_code": 1}
+    try:
+        from src.local_app_operator import inspect_screen
+
+        result = await inspect_screen(max_text_chars=args.get("max_text_chars"))
+        result["output"] = _format_local_app_operator_output(result)
+        return result
+    except Exception as e:
+        return {"error": str(e), "exit_code": 1}
+
+
 async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     """Generic loopback to any internal Odysseus API endpoint. Lets the
     agent reach the full UI-button surface (cookbook, email, notes,

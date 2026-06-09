@@ -59,7 +59,11 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              # Generic loopback to any UI-button endpoint (cookbook,
              # gallery, email folders, etc.) — agent uses this when
              # there's no named tool wrapper for the action.
-             "app_api"}
+             "app_api",
+             # Minimal local app operator. Read-only browser actions for
+             # localhost/127.0.0.1 only; click/fill/upload are deliberately
+             # not exposed yet.
+             "open_app", "inspect_screen"}
 
 ToolBlock = namedtuple("ToolBlock", ["tool_type", "content"])
 

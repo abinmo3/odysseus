@@ -908,6 +908,44 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "open_app",
+            "description": "Open a local web app in a headless browser. Defaults to http://127.0.0.1:7000. Only http://127.0.0.1 and http://localhost URLs are allowed; external URLs are blocked. Read-only: this tool does not click, type, upload files, or write data.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "Optional local URL to open. Must start with http://127.0.0.1 or http://localhost. Defaults to http://127.0.0.1:7000."
+                    },
+                    "max_text_chars": {
+                        "type": "integer",
+                        "description": "Maximum visible text characters to return, default 2000."
+                    }
+                },
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_screen",
+            "description": "Inspect the currently open local app page. Returns current URL, page title, visible text summary, and a small list of visible buttons, links, and inputs. Read-only: it does not click, type, upload files, or write data.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "max_text_chars": {
+                        "type": "integer",
+                        "description": "Maximum visible text characters to return, default 2000."
+                    }
+                },
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "app_api",
             "description": "Generic loopback to ANY internal Odysseus endpoint. Use this when there's no named tool for what the user wants. Hits the same routes the UI buttons hit (cookbook, gallery, library/documents, memory, notes, calendar, tasks, settings, themes, research, compare, etc.). action='endpoints' returns the OpenAPI surface (use `filter` to narrow). action='call' (default) takes method+path+body. Auth/user/admin paths are blocked for safety. Do not use for email account discovery; use list_email_accounts instead because /api/email/accounts is owner-filtered in tool context.",
             "parameters": {
@@ -1314,6 +1352,7 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
         else:
             content = action
     elif tool_type in ("manage_tasks", "manage_skills", "api_call",
+                        "open_app", "inspect_screen",
                         "manage_endpoints", "manage_mcp", "manage_webhooks",
                         "manage_tokens", "manage_documents", "manage_settings"):
         content = json.dumps(args)

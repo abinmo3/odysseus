@@ -486,6 +486,8 @@ async def _run_subprocess_streaming(
 
 _ADMIN_TOOLS = {
     "app_api",
+    "open_app",
+    "inspect_screen",
     "manage_endpoints",
     "manage_mcp",
     "manage_webhooks",
@@ -1126,7 +1128,7 @@ async def execute_tool_block(
         do_edit_image, do_trigger_research, do_manage_research, do_resolve_contact,
         do_manage_contact,
         do_vault_search, do_vault_get, do_vault_unlock,
-        do_app_api,
+        do_open_app, do_inspect_screen, do_app_api,
     )
 
     tool = block.tool_type
@@ -1306,6 +1308,12 @@ async def execute_tool_block(
     elif tool == "list_cached_models":
         desc = "list_cached_models"
         result = await do_list_cached_models(content, owner=owner)
+    elif tool == "open_app":
+        desc = "open_app"
+        result = await do_open_app(content, owner=owner)
+    elif tool == "inspect_screen":
+        desc = "inspect_screen"
+        result = await do_inspect_screen(content, owner=owner)
     elif tool == "app_api":
         desc = "app_api"
         result = await do_app_api(content, owner=owner)

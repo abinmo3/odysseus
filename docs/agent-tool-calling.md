@@ -70,7 +70,7 @@ The tool execution layer still applies the existing boundaries:
 - file reads/writes are confined to allowed roots unless extra roots are
   explicitly configured
 - destructive shell/app actions are not newly added by this change
-- no Playwright, desktop automation, or external operator tools are enabled here
+- no desktop automation, click/fill actions, or external operator tools are enabled here
 
 ## Smoke Test
 
@@ -93,4 +93,5 @@ logs/agent-tool-smoke.log
 ```
 
 This proves the model received a real tool schema and Odysseus executed a real
-local tool action, without adding browser or desktop operator tools.
+local tool action. The separate read-only local app operator smoke is documented
+in `docs/local-app-operator.md`.
