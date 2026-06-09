@@ -4,7 +4,7 @@
 import { providerLogo } from './providers.js';
 import uiModule from './ui.js';
 import settingsModule from './settings.js';
-import { sortModelObjects } from './modelSort.js';
+import { collectModelPickerModels } from './modelPickerModels.js';
 
 const API_BASE = window.location.origin;
 
@@ -176,49 +176,7 @@ function _initModelPickerDropdown() {
 
   function _getAllModels() {
     const items = (window.modelsModule && window.modelsModule.getCachedItems) ? window.modelsModule.getCachedItems() : [];
-    const result = [];
-    const seen = new Set();
-    items.forEach(item => {
-      // Previously: offline endpoints were skipped entirely, so a server
-      // that briefly went down disappeared from the picker — confusing
-      // when the user can still see it (offline-tagged) in Settings.
-      // Now: include offline-endpoint models too but flag them
-      // `stale: true` so the row renderer dims them + shows the offline
-      // pill. The user can still click and try anyway (matches the
-      // existing "local server appears offline" path on line 301).
-      const epOffline = !!item.offline;
-      const allModels = (item.models || []).concat(item.models_extra || []);
-      const allDisplay = (item.models_display || []).concat(item.models_extra_display || []);
-      // Mark local endpoints whose live probe failed.
-      const probeResult = item.endpoint_id ? _localProbe[item.endpoint_id] : null;
-      const isLocalDead = !!(probeResult && probeResult.alive === false);
-      allModels.forEach((mid, i) => {
-        // Deduplicate by model ID — prefer ONLINE endpoint entries over
-        // offline duplicates so the user gets a working endpoint first
-        // when the same model is exposed by both.
-        if (seen.has(mid)) return;
-        seen.add(mid);
-        result.push({
-          mid,
-          display: (allDisplay[i] || mid).split('/').pop(),
-          url: item.url,
-          endpointId: item.endpoint_id,
-          epName: item.endpoint_name || '',
-          providerText: [
-            item.endpoint_name || '',
-            item.category || '',
-            item.host || '',
-            item.url || '',
-          ].filter(Boolean).join(' '),
-          stale: isLocalDead || epOffline,
-          staleReason: epOffline
-            ? (item.ping_error || 'endpoint offline')
-            : (isLocalDead ? (probeResult.error || 'not responding') : ''),
-          offline: epOffline,
-        });
-      });
-    });
-    return sortModelObjects(result);
+    return collectModelPickerModels(items, _localProbe);
   }
 
   // ── Provider display names and grouping ──

@@ -857,6 +857,29 @@ def test_post_dedupe_existing_does_not_clobber_pinned_when_omitted(monkeypatch):
     assert json.loads(existing.pinned_models) == ["keep-me"]
     assert result["pinned_models"] == ["keep-me"]
     assert db.committed == 0  # nothing to persist
+
+
+def test_post_dedupe_existing_persists_supports_tools(monkeypatch):
+    existing = _make_endpoint(
+        base_url="http://host:1234/v1",
+        cached_models=json.dumps(["m1"]),
+        supports_tools=None,
+    )
+    db = _PinnedFakeDb([existing])
+    _patch_create_deps(monkeypatch, db)
+    create = _get_route("/api/model-endpoints", "POST")
+
+    result = create(
+        _PinnedFakeRequest(),
+        base_url="http://host:1234/v1",
+        **_create_form_kwargs(supports_tools="true"),
+    )
+
+    assert result["existing"] is True
+    assert existing.supports_tools is True
+    assert db.committed == 1
+
+
 class _RouteQuery:
     def __init__(self, rows):
         self.rows = list(rows)
